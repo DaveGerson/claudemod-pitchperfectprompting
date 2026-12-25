@@ -2,7 +2,7 @@
 
 A mod for Claude Code that closes the gap between what you type and what Claude hears.
 
-When you send a prompt, a small, fast model reads it first. If the prompt is clear, it goes straight through. If Claude could mishear it, a short note of what you meant goes along with it. Your own words are never changed.
+When you send a prompt, a small, fast model reads it first. If the prompt is clear, it goes straight through. If Claude could mishear it, a short note of what you meant goes along with it. The note sits beside your words and never replaces them.
 
 It also checks the tasks Claude hands to subagents. A subagent never sees your conversation, only the task Claude writes for it, so a limit you set can get lost on the way. Pitch Perfect compares the task with what you said and adds what is missing.
 
@@ -22,7 +22,7 @@ Claude gets that message, word for word, plus this note:
 >
 > **Size:** Worth looking at all three loaders and agreeing on a plan first.
 
-A line above the prompt box shows what was heard. If it is wrong, press **Not what I meant**: Claude stops, and your prompt goes back in the box. Changes Claude has already made stay, so use `/rewind` for those.
+A line above the prompt box shows what was heard. If it is wrong, press **Not what I meant**: if Claude is still on it, Claude stops, and your prompt goes back in the box. Changes Claude has already made stay, so use `/rewind` for those.
 
 ## Install
 
@@ -34,9 +34,9 @@ At the prompt of a terminal session:
 
 Answer `y` to add the marketplace, then pick a scope. From a shell, use `claude plugin install` with the same arguments. In the desktop app, click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `DaveGerson/claudemod-pitchperfectprompting`, then **Add plugin**.
 
-It was built and tested on Claude Code 2.1.358. Versions before 2.1.271 can't load it, and those in between are untested.
+It was built and tested on Claude Code 2.1.358. Mods need [2.1.287 or later, or 2.1.286 in the desktop app](https://code.claude.com/docs/en/plugins/mods/overview).
 
-Claude Code checks a rollout switch before it loads any installed mod. If it says `hooks module not loaded` and `/pitch` is missing, the line gives the reason.
+If Claude Code doesn't know the command `/pitch`, the mod didn't load. Mods can be off because of a setting, your organization's policy or a rollout switch that Claude Code checks. Start it with `claude --debug` and look in the debug log for `not loaded:`, which is followed by the reason.
 
 ## Use it
 
@@ -50,7 +50,9 @@ Type as you normally do. To step in:
 | `/pitch off` | Leaves every prompt alone for this session |
 | `raw: your prompt` | Skips the reader for one prompt |
 
-Slash commands, short replies such as "yes, the second one", prompts sent while Claude is working, and prompts over 40,000 characters are never read.
+Slash commands, one-word prompts, short replies such as "yes, the second one", prompts sent while Claude is working, and prompts over 40,000 characters are never read. Of the tasks Claude writes for subagents, those for forks, resumed agents, workflows and a subagent's own subagents are left alone.
+
+If you start typing again while a prompt is being read, it goes at once without a note. That way, a quick "oh, and leave X alone" can still reach Claude while it works.
 
 ## Settings
 
@@ -73,9 +75,9 @@ The same prompts were run with and without the mod on Haiku, Sonnet and Opus, wi
 
 | Prompt | Without the mod | With it |
 | :- | :- | :- |
-| "...feels like there should be one way to do it" | 16 of 27 runs | 0 of 27 |
-| "the admin check makes me a bit nervous..." | 15 of 18 | 0 of 18 |
-| "not sure the cache in there is really earning its keep..." | 0 of 18 | 0 of 18 |
+| "...feels like there should be one way to do it" | 12 of 27 runs | 0 of 27 |
+| "the admin check makes me a bit nervous..." | 24 of 27 | 0 of 27 |
+| "not sure the cache in there is really earning its keep..." | 0 of 27 | 0 of 27 |
 | "I wonder if we even need the retry wrapper anymore..." | 0 of 9 | 0 of 9 |
 
 The other six are real tasks: a clear one, a fault report, a mild request, several things at once, a change of mind and a limit buried in the middle. Every run passed both ways (54 of 54 each), so the mod did no harm there and no measurable good.
@@ -101,6 +103,7 @@ The highest was about one cent, for a reading that found nothing in the prompt c
 
 - **The reader can be wrong.** It hasn't seen your project. The note tells Claude that your message wins where the two differ.
 - **It is not a safety control.** A note is advice to Claude. To stop Claude from doing something, use [permissions](https://code.claude.com/docs/en/permissions).
+- **The checks on a note know English.** Code drops lines that could read as permission you never gave, such as "the fix is deployed". It looks for English words, so it catches slips, not every mistake, and in other languages it catches less.
 - **It fails open.** If the reader is slow, unreachable or replies with nonsense, your prompt goes as typed.
 - **Where your words go.** The reader gets your prompt, up to six recent messages cut to 800 characters each and, for subagents, the task and your last eight prompts. They go through the same Claude Code connection as everything else you type, and nowhere else.
 - **Tested live in the terminal only.** The line and the pane are also drawn for the desktop app, VS Code and mobile, but only the test kit has checked those.
@@ -119,4 +122,4 @@ claude plugin test .
 evals/run.sh --model haiku
 ```
 
-The last one runs Claude on each case in `evals/` with and without the mod. It uses your account: one pass of the suite cost $0.20 with Haiku, $2.16 with Sonnet and $4.19 with Opus.
+The last one runs Claude on each case in `evals/` with and without the mod. It uses your account: one pass of the suite cost $0.24 with Haiku, $2.77 with Sonnet and $5.31 with Opus.

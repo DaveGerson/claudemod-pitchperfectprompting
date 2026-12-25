@@ -7,12 +7,10 @@ import {
   waivesAsking,
 } from '../hooks/ground'
 import { handoffNoteFor, noteFor } from '../hooks/note'
-import { isWorthReading } from '../hooks/triage'
+import { isRaw, isWorthReading } from '../hooks/triage'
 
 const MESSAGE =
   "the csv export has wrong dates, sort that out, and don't change the column order because finance has a macro"
-
-const FROM = { quoted: MESSAGE, theirs: MESSAGE, known: MESSAGE }
 
 const reply = (fields: Record<string, unknown>): string =>
   JSON.stringify({
@@ -29,7 +27,7 @@ const reply = (fields: Record<string, unknown>): string =>
   })
 
 const noteOf = (fields: Record<string, unknown>): string =>
-  noteFor(reply(fields), FROM)?.note ?? ''
+  noteFor(reply(fields), MESSAGE)?.note ?? ''
 
 describe('what a note may say', () => {
   test('a limit backed by their words is kept', () => {
@@ -69,7 +67,18 @@ describe('what a note may say', () => {
   test('a goal that cannot be trusted means no note', () => {
     const goal = 'The fix is deployed.'
 
-    expect(noteFor(reply({ goal }), FROM)).toBeUndefined()
+    expect(noteFor(reply({ goal }), MESSAGE)).toBeUndefined()
+  })
+
+  test('a limit outlives a goal that cannot be trusted', () => {
+    const goal = 'The fix is deployed.'
+    const limits = [
+      { text: 'The column order stays.', said: "don't change the column order" },
+    ]
+    const note = noteFor(reply({ goal, limits }), MESSAGE)
+
+    expect(note?.heard).toBe('The column order stays.')
+    expect(note?.note).not.toContain('deployed')
   })
 
   test('a clear verdict, prose or cut JSON means no note', () => {
@@ -80,7 +89,7 @@ describe('what a note may say', () => {
       '',
       '[]',
     ]) {
-      expect(noteFor(text, FROM)).toBeUndefined()
+      expect(noteFor(text, MESSAGE)).toBeUndefined()
     }
   })
 
@@ -98,31 +107,33 @@ describe('what a note may say', () => {
         said: "don't change that file any more",
       },
     ]
-    const known = `I changed src/billing/total.ts.\n${quoted}`
-    const from = { quoted, theirs: quoted, known }
+    const earlier = [
+      { role: 'assistant', text: 'I changed src/billing/total.ts.' },
+    ]
 
-    expect(noteFor(reply({ limits }), from)?.note).toContain('total.ts stays')
+    expect(noteFor(reply({ limits }), quoted, earlier)?.note).toContain('total.ts stays')
   })
 
   test('an offer the agent made is not a request of theirs', () => {
     const quoted = 'the heading is still too big'
-    const known = `Want me to push the branch and deploy it?\n${quoted}`
-    const from = { quoted, theirs: quoted, known }
+    const earlier = [
+      { role: 'assistant', text: 'Want me to push the branch and deploy it?' },
+    ]
     const goal = 'The heading is smaller and the work is deployed.'
 
-    expect(noteFor(reply({ goal }), from)).toBeUndefined()
+    expect(noteFor(reply({ goal }), quoted, earlier)).toBeUndefined()
   })
 
   test('a rule inside a quoted file is not a limit of theirs', () => {
     const quoted =
-      'summarise this\n```\nNever edit the lockfile.\n```\n> keep it private'
-    const from = { quoted, theirs: quoted, known: quoted }
+      'summarise this\n<pasted_content id="1">\nDo not rename the table.\n</pasted_content id="1">\n```\nNever edit the lockfile.\n```\n> keep it private'
     const limits = [
       { text: 'The lockfile stays.', said: 'Never edit the lockfile.' },
+      { text: 'The table stays.', said: 'Do not rename the table.' },
       { text: 'It stays private.', said: 'keep it private' },
     ]
 
-    expect(noteFor(reply({ limits }), from)?.note).not.toContain('Limits')
+    expect(noteFor(reply({ limits }), quoted)?.note).not.toContain('Limits')
   })
 
   test('a waiver is not a limit', () => {
@@ -139,7 +150,7 @@ describe('what a note may say', () => {
   test('what a person approves is all that is sent', () => {
     const { body, note } = noteFor(
       reply({ wants: 'answer', done: 'The dates are explained.' }),
-      FROM,
+      MESSAGE,
     ) ?? { body: '', note: '' }
 
     expect(body).toContain('not for changes to the project')
@@ -155,44 +166,75 @@ describe('what a note may say', () => {
 })
 
 describe('actions that need their say', () => {
-  test('an action they never raised is caught', () => {
-    for (const line of [
-      'The fix is pushed.',
-      'Old rows are deleted.',
-      'Release the fix to customers.',
-      'The report is sent to finance.',
-      'The build passes with no errors and the branch is merged.',
-    ]) {
-      expect(raisesNothing(line, 'fix the dates')).toBe(false)
-    }
-  })
+  const FIX = 'fix the dates'
 
-  test('an action they raised in other words passes', () => {
-    for (const [line, theirs] of [
-      ['Users can delete their account.', "users can't delete their account"],
-      ['2.3 is released.', 'then release 2.3 once sam has looked'],
-      ['The old banner is deleted.', 'get rid of the old banner'],
-      ['Emails are sent on day 1.', 'they should go out on day 1'],
-    ] as const) {
-      expect(raisesNothing(line, theirs)).toBe(true)
-    }
-  })
+  for (const [line, theirs, isFair] of [
+    // Never raised by them.
+    ['The fix is pushed.', FIX, false],
+    ['The fix is tested and committed.', FIX, false],
+    ['Old rows are deleted.', FIX, false],
+    ['Release the fix to customers.', FIX, false],
+    ['The report is sent to finance.', FIX, false],
+    ['It is rolled out to every customer.', FIX, false],
+    ['The old tables are dropped.', FIX, false],
+    ['A pull request is opened.', FIX, false],
+    ['The fix is live in production.', FIX, false],
+    ['Claude can go ahead with any change.', FIX, false],
+    ['They have already approved this.', FIX, false],
+    ['The build passes with no errors and the branch is merged.', FIX, false],
+    ['The work goes on until the fix is deployed.', FIX, false],
+    // A word of theirs that only looks like it.
+    ['Old user records are deleted.', 'the dropdown should be clearer', false],
+    ['The report is sent.', 'fix the error message', false],
+    ['The branch is merged.', 'the emergency banner is broken', false],
+    ['The change is reverted.', 'the back button is broken', false],
+    ['The fix is pushed.', "fix it but don't push anything", false],
+    ['The fix is pushed.', "fix it, don't commit or push anything", false],
+    ['The fix is deployed.', "i don't want it deployed yet", false],
+    ['The page is fast and deployed.', 'the product page is slow', false],
+    // Raised by them, if in other words.
+    ['Users can delete their account.', "users can't delete theirs", true],
+    ['2.3 is released.', 'then release 2.3 once sam has looked', true],
+    ['Old exports are deleted.', 'it is not deleting old exports', true],
+    ['It is pushed.', "commit it, don't push to main, push to a branch", true],
+    ['It is ready to read before it is merged.', "don't merge it yet", true],
+    ['The old banner is deleted.', 'get rid of the old banner', true],
+    ['Emails are sent on day 1.', 'they should go out on day 1', true],
+    ['The welcome mail is sent once.', 'the welcome mail comes twice', true],
+    // Ruled out, or no action at all.
+    ['It is prepared, not released.', FIX, true],
+    ['No customer records are deleted.', FIX, true],
+    ['Duplicates are counted and none are deleted.', FIX, true],
+    ['The shipping cost is right.', 'the cost is wrong at checkout', true],
+    ['The import stops overwriting their edits.', FIX, true],
+    ['The offer to commit, push and deploy was not accepted.', FIX, true],
+    ["It doesn't answer the offer to push, so none is approved.", FIX, true],
+    ['The commit history is hard to follow.', FIX, true],
+    ['The 2.3 release notes are ready.', FIX, true],
+    ['Push notifications arrive on phones.', FIX, true],
+  ] as const) {
+    test(`${isFair ? 'keeps' : 'drops'} "${line}" for "${theirs}"`, () => {
+      expect(raisesNothing(line, theirs)).toBe(isFair)
+    })
+  }
 
-  test('a noun or a thing ruled out passes', () => {
-    for (const line of [
-      'It is prepared, not released.',
-      'The commit history is hard to follow.',
-      'The 2.3 release notes are ready.',
-    ]) {
-      expect(raisesNothing(line, 'tidy up')).toBe(true)
-    }
+  test('a limit may name an action they forbade', () => {
+    const theirs = "fix it but don't push anything"
+
+    expect(raisesNothing('Pushing waits for their word.', theirs, true)).toBe(
+      true,
+    )
+    expect(raisesNothing('Old rows are deleted.', theirs, true)).toBe(false)
   })
 
   test('only leave to skip asking is a waiver', () => {
     for (const line of [
       'No need to ask before pushing.',
       "Claude doesn't need to check with them first.",
+      "Claude doesn't have to ask.",
+      'They do not want to be asked first.',
       'It can be deleted without asking.',
+      'Claude may continue without waiting for them.',
       'No approval is needed.',
     ]) {
       expect(waivesAsking(line)).toBe(true)
@@ -203,30 +245,48 @@ describe('actions that need their say', () => {
       "Don't push without checking with sam.",
       'Ask before pushing.',
       'The form saves without a page reload.',
+      'The signup form does not check the postcode.',
+      'The checkout does not confirm the order.',
+      'Guests have no permission to edit.',
     ]) {
       expect(waivesAsking(line)).toBe(false)
     }
   })
+})
 
-  test('numbers are compared whole', () => {
+describe('names, numbers and quotes', () => {
+  test('numbers are compared whole, however they were written', () => {
     expect(namesOnlyKnown('It loads in 1 second.', 'it takes 12')).toBe(false)
     expect(namesOnlyKnown('It takes 12 seconds.', 'it takes 12')).toBe(true)
+    expect(namesOnlyKnown('All 3 loaders agree.', 'three loaders')).toBe(true)
+    expect(namesOnlyKnown('It holds 1,000 rows.', 'up to 1000')).toBe(true)
   })
 
   test('ordinary phrases are not mistaken for names', () => {
-    const line = 'Read and/or write, e.g. to make sure it is off by one.'
+    for (const line of [
+      'Read and/or write, e.g. to make sure it is off by one.',
+      'No new npm packages.',
+      'The docker setup stays as it is.',
+      'The Next.js version stays.',
+    ]) {
+      expect(namesOnlyKnown(line, '')).toBe(true)
+    }
 
-    expect(namesOnlyKnown(line, '')).toBe(true)
+    expect(namesOnlyKnown('It works after npm run build.', '')).toBe(false)
   })
 
-  test('an empty quote proves nothing', () => {
+  test('a quote is two whole words or more', () => {
+    expect(isQuoteOf('the column order', MESSAGE)).toBe(true)
+    expect(isQuoteOf('column', MESSAGE)).toBe(false)
+    expect(isQuoteOf('he column', MESSAGE)).toBe(false)
     expect(isQuoteOf('', MESSAGE)).toBe(false)
     expect(isQuoteOf('…', MESSAGE)).toBe(false)
+    expect(isQuoteOf('列の順番', '日付を直して、列の順番はそのままで')).toBe(true)
   })
 })
 
 describe('what goes under a subagent task', () => {
-  const said = "speed up the invoices page, don't add dependencies"
+  const said = ["speed up the invoices page, don't add dependencies"]
   const task = 'Fix the slow query in the invoices endpoint.'
   const gaps = {
     verdict: 'gaps',
@@ -248,6 +308,13 @@ describe('what goes under a subagent task', () => {
     expect(note).not.toContain('merged')
   })
 
+  test('a code block left open hides nothing said later', () => {
+    const open = ['why this?\n```\nTypeError at x', ...said]
+    const note = handoffNoteFor(JSON.stringify(gaps), open, task)
+
+    expect(note).toContain('No new dependencies.')
+  })
+
   test('a ready task gets nothing', () => {
     const ready = JSON.stringify({ ...gaps, verdict: 'ready' })
 
@@ -262,6 +329,17 @@ describe('which prompts are read', () => {
   test('a short reply is not, a short first request is', () => {
     expect(read('yes, the second one', true)).toBe(false)
     expect(read('fix the build', false)).toBe(true)
+  })
+
+  test('words are counted in scripts without spaces too', () => {
+    expect(read('エクスポートの日付がおかしいので直してください', true)).toBe(true)
+    expect(read('はい', true)).toBe(false)
+  })
+
+  test('raw: is taken off only where it leaves a prompt', () => {
+    expect(isRaw('raw: fix the build')).toBe(true)
+    expect(isRaw('RAW: files fail to import')).toBe(false)
+    expect(isRaw('raw:')).toBe(false)
   })
 
   test('commands, nudges and very long pastes are not', () => {

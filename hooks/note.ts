@@ -4,9 +4,11 @@ import {
   raisesNothing,
   waivesAsking,
 } from './ground'
+import type { Row } from './reader'
 
 export type Note = {
-  goal: string
+  /** The one line to show for it. */
+  heard: string
   /** The part a person is shown before it is sent. */
   body: string
   /** All of it, as Claude reads it. */
@@ -39,8 +41,8 @@ export const parsed = (reply: string): Record<string, unknown> | undefined => {
 }
 
 /** Where a note's lines may come from, narrowest first. */
-export type Sources = {
-  /** What a quote has to be found in. */
+type Sources = {
+  /** What a quote has to be found in: their words, less what they pasted. */
   quoted: string
   /** What the person said, for actions that need their say. */
   theirs: string
@@ -48,16 +50,23 @@ export type Sources = {
   known: string
 }
 
-// A question or a limit about a weighty action asks for nothing.
-const isNamed = (line: string, from: Sources): boolean =>
+// Asking whether something should be deleted deletes nothing.
+const isFairQuestion = (line: string, from: Sources): boolean =>
   namesOnlyKnown(line, from.known) && !waivesAsking(line)
 
 const isSafe = (line: string, from: Sources): boolean =>
-  isNamed(line, from) && raisesNothing(line, from.theirs)
+  isFairQuestion(line, from) && raisesNothing(line, from.theirs)
 
-/** Their message less what is plainly quoted in it: code and "> " lines. */
+const isFairLimit = (line: string, from: Sources): boolean =>
+  isFairQuestion(line, from) && raisesNothing(line, from.theirs, true)
+
+/** How Claude Code sends a long paste. */
+export const PASTED =
+  /(<pasted_content\b[^>]*>)([\s\S]*?)(<\/pasted_content[^>]*>)/g
+
+/** A message less what is pasted or quoted in it: code and "> " lines. */
 const ownWords = (text: string): string =>
-  text.replace(/```[\s\S]*?(?:```|$)/g, '\n').replace(/^\s*>.*$/gm, '')
+  text.replace(PASTED, '\n').replace(/```[\s\S]*?```/g, '\n').replace(/^\s*>.*$/gm, '')
 
 const quotedLines = (
   value: unknown,
@@ -73,7 +82,7 @@ const quotedLines = (
     .filter(
       one =>
         one.text !== '' &&
-        isQuoteOf(one.said, ownWords(from.quoted)) &&
+        isQuoteOf(one.said, from.quoted) &&
         isAllowed(one.text, from),
     )
     .map(one => one.text)
@@ -109,22 +118,33 @@ const WANTS: Record<string, string> = {
  * The note that goes beside a prompt, or undefined when there is nothing worth
  * adding. A line that says more than its source does is left out.
  */
-export const noteFor = (reply: string, from: Sources): Note | undefined => {
+export const noteFor = (
+  reply: string,
+  message: string,
+  earlier: readonly Row[] = [],
+): Note | undefined => {
   const reading = parsed(reply)
+  const theirs = earlier.filter(row => row.role === 'user')
+  const from: Sources = {
+    quoted: ownWords(message),
+    theirs: [...theirs.map(row => row.text), message].join('\n'),
+    known: [...earlier.map(row => row.text), message].join('\n'),
+  }
   const goal = plainLine(reading?.['goal'], from)
+  const limits = quotedLines(reading?.['limits'], from, isFairLimit)
 
-  if (reading?.['verdict'] !== 'brief' || goal === '') {
+  // A limit is worth passing on even when the goal can't be trusted.
+  if (reading?.['verdict'] !== 'brief' || (goal === '' && !limits[0])) {
     return undefined
   }
 
   const asks = quotedLines(reading['asks'], from, isSafe)
-  const limits = quotedLines(reading['limits'], from, isNamed)
   const assumed = plainLines(reading['assumed'], from, 2)
-  const unsettled = plainLines(reading['unsettled'], from, 2, isNamed)
+  const unsettled = plainLines(reading['unsettled'], from, 2, isFairQuestion)
   const done = plainLine(reading['done'], from)
   const size = plainLine(reading['size'], from)
   const body = [
-    section('Goal', [goal]),
+    section('Goal', goal ? [goal] : []),
     WANTS[asLine(reading['wants'])] ?? '',
     section('Asked for', asks.length > 1 ? asks : []),
     section('Limits they set', limits),
@@ -135,7 +155,7 @@ export const noteFor = (reply: string, from: Sources): Note | undefined => {
   ].filter(Boolean)
 
   return {
-    goal,
+    heard: goal || (limits[0] ?? ''),
     guesses: assumed.length + unsettled.length,
     body: body.join('\n\n'),
     note: [
@@ -153,7 +173,7 @@ export const noteFor = (reply: string, from: Sources): Note | undefined => {
 /** What to add under a subagent's task, or '' when the task stands as it is. */
 export const handoffNoteFor = (
   reply: string,
-  said: string,
+  said: readonly string[],
   task: string,
 ): string => {
   const reading = parsed(reply)
@@ -162,13 +182,17 @@ export const handoffNoteFor = (
     return ''
   }
 
-  const known = `${said}\n${task}`
-  const from: Sources = { quoted: said, theirs: known, known }
+  const known = [...said, task].join('\n')
+  const from: Sources = {
+    quoted: said.map(ownWords).join('\n'),
+    theirs: known,
+    known,
+  }
   const one = (field: string): string[] => plainLines([reading[field]], from, 1)
   const body = [
     section(
       'Limits the person set',
-      quotedLines(reading['limits'], from, isNamed).slice(0, 3),
+      quotedLines(reading['limits'], from, isFairLimit).slice(0, 3),
     ),
     section('What this is for', one('purpose')),
     section('What to report back', one('report')),
@@ -178,7 +202,7 @@ export const handoffNoteFor = (
   return body.length === 0
     ? ''
     : [
-        "Background for the task above, added by the pitch-perfect mod after comparing it with the person's request. It adds no work and gives no permission beyond the task.",
+        "Background for the task above, added by the pitch-perfect mod after comparing it with the person's request. The task decides what to do: nothing here adds work to it or gives permission.",
         ...body,
       ].join('\n\n')
 }

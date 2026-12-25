@@ -16,7 +16,7 @@ Ordinary Claude Code hooks have the same limit by design:
 
 That a rewrite could forge consent is an inference from these rules. No page says so directly.
 
-**Guesses are labelled as guesses, and code checks the rest.** A limit is kept only if the reader can quote the words of yours it came from. A line is dropped when it names a file path, a common command or a number found nowhere in the conversation, when it brings up a weighty action you never mentioned (a commit, a deploy, a deletion), or when it says there is no need to ask you first. These checks look for words, so they catch slips, not every mistake. An earlier prompt rewriter for Claude Code reached the same rule:
+**The note says it is a reading, and code checks what it can.** Assumptions have a heading of their own. A limit is kept only if the reader can quote the words of yours it came from. A line is dropped when it names a file path, a number, or a git, package manager or Docker command found nowhere in the conversation. So is a line that states a weighty action you never mentioned (a commit, a deploy, a deletion) or says there is no need to ask you first. These checks look for English words, so they catch slips, not every mistake. An earlier prompt rewriter for Claude Code reached the same rule:
 
 > "A fabricated assumption is worse than a vague prompt. When unsure, leave it out."
 > — [prompt-preflight](https://raw.githubusercontent.com/SamitMohnot/prompt-preflight/main/prompt_enhancer/system_prompt.py)
@@ -77,7 +77,7 @@ It is one end state and never an extra checking step. On Claude Opus 5, instruct
 > "It doesn't see your conversation history, the skills you've already invoked, or the files Claude has already read. Claude composes a delegation message that summarizes the task, and the subagent works from there."
 > — [Subagents](https://code.claude.com/docs/en/sub-agents)
 
-**So the mod checks each task for four things.**
+**So the mod looks for what a task leaves out:** a limit you set, what the result is for, what to report back, and where to stop.
 
 > "Each subagent needs an objective, an output format, guidance on the tools and sources to use, and clear task boundaries. Without detailed task descriptions, agents duplicate work, leave gaps, or fail to find necessary information."
 > — [How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)
@@ -92,7 +92,7 @@ It is one end state and never an extra checking step. On Claude Opus 5, instruct
 > "Subagent decisions involve information the hook can't see."
 > — [claude-code-prompt-improver, issue 33](https://github.com/severity1/claude-code-prompt-improver/issues/33)
 
-**It never widens a task.** Inside a subagent, the task counts as the user's own message:
+**The reader is told never to widen a task,** and what it adds says the task decides. Inside a subagent, the task counts as the user's own message:
 
 > "Inside the subagent, the orchestrator's instruction is the user message, so tasks look fully authorized."
 > — [Claude Code auto mode](https://www.anthropic.com/engineering/claude-code-auto-mode)

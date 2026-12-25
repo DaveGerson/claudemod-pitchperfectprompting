@@ -32,7 +32,7 @@
     "handoffs": {
       "type": "boolean",
       "title": "Check subagent tasks",
-      "description": "Compare each task Claude hands to a subagent with what you asked, and add what was left out.",
+      "description": "Compare the tasks Claude writes for subagents with what you asked, and add what was left out.",
       "default": true
     },
     "patience_seconds": {

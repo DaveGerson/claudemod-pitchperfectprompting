@@ -1,3 +1,4 @@
+import type { PromptEditInput } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
@@ -35,12 +36,16 @@ const engine = (
     choice = 'Yes, send it',
     draft = '',
     isBlocked = false,
+    isRefused = false,
+    isSlow = false,
     rows = [],
   }: {
     surfaces?: readonly ('terminal' | 'desktop')[]
     choice?: string
     draft?: string
     isBlocked?: boolean
+    isRefused?: boolean
+    isSlow?: boolean
     rows?: readonly { role: 'user' | 'assistant'; text: string }[]
   } = {},
 ) => {
@@ -66,12 +71,17 @@ const engine = (
   on('session.messages', () => ({
     value: rows.map(row => ({ ...row, toolUses: [] })),
   }))
-  on('tool.list', () => ({
-    value: [{ name: 'AskUserQuestion', description: '', mcp: false }],
-  }))
   on('prompt.read', () => ({ value: { text: draft, cursor: 0 } }))
-  on('model.complete', (_, e) => {
+  on('model.complete', async (_, e) => {
     seen.asked.push(e)
+
+    if (isSlow) {
+      await new Promise(() => undefined)
+    }
+
+    if (answer instanceof Error) {
+      return { deny: answer.message }
+    }
 
     return {
       value:
@@ -98,9 +108,17 @@ const engine = (
 
     return { isFilled: true, text: e.text, cursor: 0 }
   })
-  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_, e) => {
     const question = e.questions[0]?.question ?? ''
     seen.questions.push(question)
+
+    if (choice === 'Escape') {
+      await clock.advance(1000)
+    }
+
+    if (isRefused || choice === 'Escape') {
+      return { deny: 'no answer' }
+    }
 
     return { result: { questions: e.questions, answers: { [question]: choice } } }
   })
@@ -125,6 +143,34 @@ const task = {
   parentModel: 'opus',
   background: false,
   fork: false,
+} as const
+
+const BAND = {
+  plugin: 'pitch-perfect',
+  component: 'AbovePrompt',
+  requestId: 'band',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: true,
+    maxRows: 10,
+    bodyColumns: 80,
+    scroll: { offset: 0, bodyRows: 9 },
+    view: {},
+  },
+} as const
+const PANE = {
+  plugin: 'pitch-perfect',
+  component: 'Pane',
+  requestId: 'pitch-perfect',
+  props: {
+    title: 'What Claude heard',
+    isFocused: false,
+    bodyColumns: 40,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 20 },
+    view: {},
+  },
 } as const
 
 test('their words arrive untouched, with the note beside them', async ($, on) => {
@@ -215,7 +261,11 @@ test('/pitch off holds for the session', async ($, on) => {
 for (const [choice, sent] of [
   ['Yes, send it', [{ text: TYPED, notes: 1 }]],
   ['Send only my words', [{ text: TYPED, notes: 0 }]],
+  ['yes, send it.', [{ text: TYPED, notes: 1 }]],
+  ['Looks good to me', [{ text: TYPED, notes: 1 }]],
+  ['no', []],
   ['Let me edit it', []],
+  ['Escape', []],
   [
     'No, two days off',
     [{ text: `${TYPED}\n\nNo, two days off`, notes: 0 }],
@@ -260,11 +310,69 @@ test(
   },
 )
 
+test('a long paste the terminal folded up is not put back twice', REVIEW, async ($, on) => {
+  const seen = engine(on, NOTE, {
+    choice: 'Let me edit it',
+    draft: `[Pasted text #1 +25 lines] ${TYPED}`,
+  })
+  await $.prompt.submit(
+    typed(`<pasted_content id="1">\nlog\n</pasted_content id="1"> ${TYPED}`),
+  )
+  await seen.clock.advance(1000)
+
+  expect(seen.filled).toEqual([])
+})
+
+test('typing on sends the held prompt at once', async ($, on) => {
+  const seen = engine(on, NOTE, { isSlow: true })
+  on('prompt.edit', (_, e) => ({ text: e.inputText, cursor: 1 }))
+  const sending = $.prompt.submit(typed(TYPED))
+  await seen.clock.advance(500)
+  expect(seen.asked.length).toBe(1)
+  expect(seen.sent).toEqual([])
+
+  // The kit raises edits, though its types leave them out.
+  const box = $.prompt as unknown as {
+    edit: (e: PromptEditInput) => Promise<unknown>
+  }
+  await box.edit({
+    origin: { kind: 'composer' },
+    text: '',
+    cursor: 0,
+    start: 0,
+    end: 0,
+    inputText: 'o',
+  })
+  await sending
+
+  expect(seen.sent).toEqual([{ text: TYPED, context: [] }])
+})
+
+test('review whose question is refused sends the prompt as typed', REVIEW, async ($, on) => {
+  const seen = engine(on, NOTE, { isRefused: true })
+  await $.prompt.submit(typed(TYPED))
+
+  expect(seen.sent).toEqual([{ text: TYPED, context: [] }])
+})
+
+test('a reader the organization blocks never costs the prompt', async ($, on) => {
+  const seen = engine(on, new Error('model "sonnet" is not in the allowlist'))
+  await $.prompt.submit(typed(TYPED))
+
+  expect(seen.sent).toEqual([{ text: TYPED, context: [] }])
+  expect(seen.toasts[0]).toContain('allowlist')
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(
+    await pane.find({ type: 'Text', text: /The reader gave no answer/ }),
+  ).toBeDefined()
+  await pane.unmount()
+})
+
 test('off leaves even a leading "raw:"', { options: { mode: 'off' } }, async ($, on) => {
   const seen = engine(on, NOTE)
-  await $.prompt.submit(typed('RAW: files from the camera fail to import'))
+  await $.prompt.submit(typed('raw: files from the camera fail'))
 
-  expect(seen.sent[0]?.text).toBe('RAW: files from the camera fail to import')
+  expect(seen.sent[0]?.text).toBe('raw: files from the camera fail')
 })
 
 test('command output is not read as something they said', async ($, on) => {
@@ -331,34 +439,6 @@ test('a typed correction counts as something they said', REVIEW, async ($, on) =
   expect(seen.asked[1]?.prompt).toContain('No, two days off')
 })
 
-const BAND = {
-  plugin: 'pitch-perfect',
-  component: 'AbovePrompt',
-  requestId: 'band',
-  props: {
-    hasSurvey: false,
-    isCollapsed: false,
-    isWorking: true,
-    maxRows: 10,
-    bodyColumns: 80,
-    scroll: { offset: 0, bodyRows: 9 },
-    view: {},
-  },
-} as const
-const PANE = {
-  plugin: 'pitch-perfect',
-  component: 'Pane',
-  requestId: 'pitch-perfect',
-  props: {
-    title: 'What Claude heard',
-    isFocused: false,
-    bodyColumns: 40,
-    placement: 'dock',
-    scroll: { offset: 0, bodyRows: 20 },
-    view: {},
-  },
-} as const
-
 test('the band and the pane show what was heard, on every surface', async ($, on) => {
   engine(on, NOTE)
   await $.prompt.submit(typed(TYPED))
@@ -383,7 +463,7 @@ for (const [name, options, given, line] of [
   ['before any prompt', {}, undefined, /None yet in this conversation/],
   ['with a note', {}, {}, /Sent with this note/],
   ['when blocked', {}, { isBlocked: true }, /Something else stopped it/],
-  ['when corrected', REVIEW, { choice: 'No' }, /Sent with your correction/],
+  ['when corrected', REVIEW, { choice: 'No, two days off' }, /Sent with your correction/],
   ['when taken back', REVIEW, { choice: 'Let me edit it' }, /^Not sent/],
 ] as const) {
   test(`the pane tells the truth ${name}`, options, async ($, on) => {
@@ -417,6 +497,30 @@ test('a draft is kept, and a lost image is mentioned', async ($, on) => {
   expect(seen.filled).toEqual([`${TYPED}\n\nand also the footer`])
   expect(seen.toasts[0]).toContain('Add your image or file again')
   await band.unmount()
+})
+
+test('"Not what I meant" leaves an unrelated turn running', async ($, on) => {
+  engine(on, NOTE)
+  const stopped: string[] = []
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.abort', (_, e) => {
+    stopped.push(e.turnId)
+
+    return { value: undefined }
+  })
+  await $.prompt.submit(typed(TYPED))
+  await $.turn.start({ text: 'a background task finished', turnId: 'turn-2' })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await band.press({ key: 'redo' })
+  await band.unmount()
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(stopped).toEqual([])
+  expect(
+    await pane.find({ type: 'Text', text: /You called this one misheard/ }),
+  ).toBeDefined()
+  await pane.unmount()
 })
 
 test('"Not what I meant" stops the turn and gives the prompt back', async ($, on) => {

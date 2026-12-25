@@ -8,7 +8,7 @@ import type {
 
 import type { Heard, Mode, Outcome } from '../types'
 import {
-  canAsk,
+  askPerson,
   checkHandoff,
   earlierRows,
   ends,
@@ -18,7 +18,7 @@ import {
   saying,
   settingsFrom,
 } from './listen'
-import { isRaw, isWorthReading, withoutRaw } from './triage'
+import { isNo, isRaw, isWorthReading, isYes, withoutRaw } from './triage'
 
 const PANE = 'pitch-perfect'
 const TITLE = 'What Claude heard'
@@ -31,7 +31,7 @@ const said = atom({ plugin: 'pitch-perfect', key: 'said' } as const, [], {
   shape: 'said-1',
 })
 const heard = atom({ plugin: 'pitch-perfect', key: 'heard' } as const, null, {
-  shape: 'heard-2',
+  shape: 'heard-3',
 })
 const handoffs = atom(
   { plugin: 'pitch-perfect', key: 'handoffs' } as const,
@@ -44,12 +44,14 @@ const OUTCOMES: Record<Outcome, string> = {
   unread: 'Sent as you typed it. The reader was not asked.',
   clear: 'Sent as you typed it. The reader added nothing.',
   unanswered: 'Sent as you typed it. The reader gave no answer.',
+  overtaken: 'Sent as you typed it. You typed on before the reader was done.',
   noted: 'Sent with this note:',
-  bare: 'Sent as you typed it. You left this note out:',
+  bare: 'Sent as you typed it, without this note:',
   corrected: 'Sent with your correction in place of this note:',
   returned: 'Not sent. This was the note:',
   blocked: 'Something else stopped it before Claude saw it.',
-  misheard: 'You stopped this one. It went with this note:',
+  stopped: 'You stopped this one. It went with this note:',
+  misheard: 'You called this one misheard. It went with this note:',
 }
 
 // The mode /pitch set. Kept here as well because /clear empties session values.
@@ -82,8 +84,13 @@ async function send(
 async function giveBack($: EngineInterface, prompt: string): Promise<void> {
   const { text: draft } = await $.prompt.read()
 
-  // The terminal puts a prompt that was not sent back by itself.
-  if (draft.includes(prompt)) {
+  // The terminal puts a prompt that was not sent back by itself, with a long
+  // paste folded up again.
+  if (
+    draft.trim() === prompt.trim() ||
+    draft.startsWith(`${prompt}\n`) ||
+    (prompt.includes('<pasted_content') && draft.includes('[Pasted text #'))
+  ) {
     return
   }
 
@@ -98,7 +105,8 @@ async function giveBack($: EngineInterface, prompt: string): Promise<void> {
 
 export const register: Register = (on, options) => {
   const settings = settingsFrom(options)
-  let runningTurn: string | undefined
+  let running: { id: string; text: string } | undefined
+  let stopReading: (() => void) | undefined
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -157,7 +165,7 @@ export const register: Register = (on, options) => {
       said: text,
       outcome: 'held',
       hasAttachments: (e.attachments ?? []).length > 0,
-      goal: '',
+      line: '',
       note: '',
       guesses: 0,
       ms: 0,
@@ -171,11 +179,21 @@ export const register: Register = (on, options) => {
       return send($, next, { ...e, text }, { ...record, outcome: 'unread' })
     }
 
-    const { isAnswered, note, ms } = await saying(
+    const typedOn = new Promise<'typed on'>(resolve => {
+      stopReading = () => resolve('typed on')
+    })
+    const reading = await saying(
       $,
       'still reading your prompt',
-      listen($, settings, e, earlier),
+      Promise.race([listen($, settings, e, earlier), typedOn]),
     )
+    stopReading = undefined
+
+    if (reading === 'typed on') {
+      return send($, next, e, { ...record, outcome: 'overtaken' })
+    }
+
+    const { isAnswered, note, ms } = reading
 
     if (note === undefined) {
       const outcome = isAnswered ? 'clear' : 'unanswered'
@@ -183,21 +201,22 @@ export const register: Register = (on, options) => {
       return send($, next, e, { ...record, outcome })
     }
 
-    const { goal, guesses } = note
-    const noted: Heard = { ...record, goal, note: note.note, guesses, ms }
+    const noted: Heard = {
+      ...record,
+      line: note.heard,
+      note: note.note,
+      guesses: note.guesses,
+      ms,
+    }
 
     if (now === 'review') {
-      // With nobody to approve it, a note is not sent.
-      const answer = (await canAsk($))
-        ? await $.ui
-            .ask(`Did I hear this right?\n\n${note.body}`, {
-              header: 'Heard',
-              options: [SEND, BARE, EDIT],
-            })
-            .catch(() => EDIT)
-        : BARE
+      const answer = await askPerson(
+        $,
+        `Did I hear this right?\n\n${note.body}`,
+        [SEND, BARE, EDIT],
+      )
 
-      if (answer === EDIT) {
+      if (answer === EDIT || answer === 'closed' || isNo(answer ?? '')) {
         await update($, heard, () => ({ ...noted, outcome: 'returned' as const }))
         // The box takes text again once this prompt has settled.
         $.clock.after(300, () => void giveBack($, text))
@@ -205,11 +224,12 @@ export const register: Register = (on, options) => {
         return { drop: 'Not sent. Your prompt goes back in the box.' }
       }
 
-      if (answer === BARE) {
+      // With nobody to approve it, a note is not sent.
+      if (answer === BARE || answer === undefined) {
         return send($, next, e, { ...noted, outcome: 'bare' })
       }
 
-      if (answer !== SEND) {
+      if (answer !== SEND && !isYes(answer)) {
         // Typed under "Other": a correction, in the person's own words.
         const corrected = { ...e, text: `${text}\n\n${answer}` }
 
@@ -220,6 +240,16 @@ export const register: Register = (on, options) => {
     const context = [...(e.context ?? []), note.note]
 
     return send($, next, { ...e, context }, { ...noted, outcome: 'noted' })
+  })
+
+  // A prompt sent while another is held waits for the whole turn. So once they
+  // type again, the held one goes, and what comes next can reach it on the way.
+  on('prompt.edit', ($, e, next) => {
+    if (e.inputText !== '') {
+      stopReading?.()
+    }
+
+    return next(e)
   })
 
   on('agent.spawn', async ($, e, next) => {
@@ -252,21 +282,26 @@ export const register: Register = (on, options) => {
         prompt: e.prompt,
       }),
     )
-    await update($, handoffs, list => [...list, handoff].slice(-20))
-
-    return next(
+    const started = await next(
       handoff.note ? { ...e, prompt: `${e.prompt}\n\n${handoff.note}` } : e,
     )
+
+    if (started.deny === undefined) {
+      await update($, handoffs, list => [...list, handoff].slice(-20))
+    }
+
+    return started
   })
 
   on('turn.start', ($, e, next) => {
-    runningTurn = e.agentId === undefined ? e.turnId : runningTurn
+    running =
+      e.agentId === undefined ? { id: e.turnId, text: e.text } : running
 
     return next(e)
   })
 
   on('turn.complete', ($, e, next) => {
-    runningTurn = e.agentId === undefined ? undefined : runningTurn
+    running = e.agentId === undefined ? undefined : running
 
     return next(e)
   })
@@ -285,7 +320,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         <Text maxLines={2}>
           <Text dimColor>Heard: </Text>
-          {last.goal}
+          {last.line}
         </Text>
         <Box gap="sm">
           <Button
@@ -301,18 +336,16 @@ export const register: Register = (on, options) => {
             label="Not what I meant"
             dimColor
             onPress={async () => {
-              if (runningTurn !== undefined) {
-                // It can end between the press and here; then there is
-                // nothing left to stop.
-                await $.turn
-                  .abort({ turnId: runningTurn })
-                  .catch(() => undefined)
-              }
+              // By now Claude may be done, or on to something else.
+              const isStopped =
+                running?.text.includes(last.said) === true &&
+                (await $.turn.abort({ turnId: running.id }).then(
+                  () => true,
+                  () => false,
+                ))
+              const outcome = isStopped ? 'stopped' : 'misheard'
 
-              await update($, heard, () => ({
-                ...last,
-                outcome: 'misheard' as const,
-              }))
+              await update($, heard, () => ({ ...last, outcome }) as const)
               await update($, said, list => list.slice(0, -1))
               await giveBack($, last.said)
 

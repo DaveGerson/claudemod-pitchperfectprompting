@@ -6,7 +6,7 @@
     {
       "name": "pitch-perfect",
       "source": "./",
-      "description": "Reads what you type before Claude does and sends a short note of what you meant along with your own words."
+      "description": "Reads what you type before Claude does and, when it could be misheard, sends a short note of what you meant along with your own words."
     }
   ]
 }

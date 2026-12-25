@@ -1,7 +1,7 @@
 import type { EngineInterface, PluginOptions, PromptSubmitInput } from 'claude-code'
 
 import type { Handoff, Mode } from '../types'
-import { handoffNoteFor, noteFor } from './note'
+import { handoffNoteFor, noteFor, PASTED } from './note'
 import type { Note } from './note'
 import {
   HANDOFF,
@@ -39,11 +39,24 @@ export const settingsFrom = (options: PluginOptions): Settings => ({
 const start = (text: string, most: number): string =>
   text.length > most ? `${text.slice(0, most)}…` : text
 
-/** Both ends of a long message: a limit is often typed after the paste. */
-export const ends = (text: string): string =>
-  text.length > 4000
-    ? `${text.slice(0, 2000)}\n[…]\n${text.slice(-2000)}`
+const bothEnds = (text: string, most: number): string =>
+  text.length > most
+    ? `${text.slice(0, most / 2)}\n[…]\n${text.slice(-most / 2)}`
     : text
+
+/**
+ * A long message cut short: pastes first, then both ends of the whole, since a
+ * limit is often typed after the paste.
+ */
+export const ends = (text: string): string =>
+  bothEnds(
+    text.replace(
+      PASTED,
+      (_, open: string, body: string, close: string) =>
+        open + bothEnds(body, 1000) + close,
+    ),
+    4000,
+  )
 
 /** The end of a reply is where its question or offer stands. */
 const ending = (text: string, most: number): string =>
@@ -109,15 +122,25 @@ async function ask(
   schema: Record<string, unknown>,
 ): Promise<{ reply: string | undefined; ms: number }> {
   const from = await $.clock.now()
-  const result = await $.model.complete({
-    model: settings.model,
-    effort: settings.effort,
-    system: [{ text: system, cache: true }],
-    prompt,
-    schema,
-    maxTokens: 3000,
-    timeoutMs: settings.timeoutMs,
-  })
+  const result = await $.model
+    .complete({
+      model: settings.model,
+      effort: settings.effort,
+      system: [{ text: system, cache: true }],
+      prompt,
+      schema,
+      maxTokens: 3000,
+      timeoutMs: settings.timeoutMs,
+    })
+    // A model the organization blocks is refused, not answered.
+    .catch(
+      (error: unknown) =>
+        ({
+          isAnswered: false,
+          reason: 'api-error',
+          error: error instanceof Error ? error.message : String(error),
+        }) as const,
+    )
   const ms = (await $.clock.now()) - from
 
   if (result.isAnswered) {
@@ -163,12 +186,40 @@ export async function saying<T>(
   })
 }
 
-/** Whether a question put to the person would reach anyone. */
-export async function canAsk($: EngineInterface): Promise<boolean> {
-  const surfaces = await $.session.surfaces()
-  const tools = surfaces.length > 0 ? await $.tool.list() : []
+// Nobody reads a question and closes it faster than this.
+const FASTEST_NO_MS = 300
 
-  return tools.some(tool => tool.name === 'AskUserQuestion')
+/**
+ * What the person answered, 'closed' when they closed the question, or
+ * undefined when it could not be put to them at all.
+ */
+export async function askPerson(
+  $: EngineInterface,
+  question: string,
+  options: readonly string[],
+): Promise<string | undefined> {
+  const surfaces = await $.session.surfaces()
+
+  if (surfaces.length === 0) {
+    return undefined
+  }
+
+  const from = await $.clock.now()
+
+  try {
+    return await $.ui.ask(question, { header: 'Heard', options })
+  } catch {
+    // Another mod's refusal looks the same but comes at once.
+    const isClosed = (await $.clock.now()) - from >= FASTEST_NO_MS
+
+    return isClosed ? 'closed' : undefined
+  }
+}
+
+export type Reading = {
+  isAnswered: boolean
+  note: Note | undefined
+  ms: number
 }
 
 export async function listen(
@@ -176,7 +227,7 @@ export async function listen(
   settings: Settings,
   e: PromptSubmitInput,
   earlier: readonly Row[],
-): Promise<{ isAnswered: boolean; note: Note | undefined; ms: number }> {
+): Promise<Reading> {
   const attached = (e.attachments ?? []).map(one => one.type)
   const { reply, ms } = await ask(
     $,
@@ -185,15 +236,8 @@ export async function listen(
     listenerPrompt(e.text, earlier, attached),
     LISTENER_SCHEMA,
   )
-  const theirs = earlier.filter(row => row.role === 'user')
   const note =
-    reply === undefined
-      ? undefined
-      : noteFor(reply, {
-          quoted: e.text,
-          theirs: [...theirs.map(row => row.text), e.text].join('\n'),
-          known: [...earlier.map(row => row.text), e.text].join('\n'),
-        })
+    reply === undefined ? undefined : noteFor(reply, e.text, earlier)
 
   return { isAnswered: reply !== undefined, note, ms }
 }
@@ -218,7 +262,7 @@ export async function checkHandoff(
     note:
       reply === undefined
         ? ''
-        : handoffNoteFor(reply, said.join('\n'), task.prompt),
+        : handoffNoteFor(reply, said, task.prompt),
     ms,
   }
 }

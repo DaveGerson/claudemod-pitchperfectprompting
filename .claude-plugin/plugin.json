@@ -1,0 +1,53 @@
+{
+  "name": "pitch-perfect",
+  "displayName": "Pitch Perfect",
+  "version": "0.1.0",
+  "description": "Reads what you type before Claude does and, when it could be misheard, sends a short note of what you meant along with your own words. Does the same for the tasks Claude hands to subagents.",
+  "author": { "name": "DaveGerson" },
+  "repository": "https://github.com/DaveGerson/claudemod-pitchperfectprompting",
+  "keywords": ["prompting", "prompts", "subagents", "mod"],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "auto sends the note without stopping you. review shows it to you first. off leaves every prompt alone. /pitch changes it for one session.",
+      "options": ["auto", "review", "off"],
+      "default": "auto"
+    },
+    "model": {
+      "type": "string",
+      "title": "Reader model",
+      "description": "The model that reads your prompt first.",
+      "options": ["sonnet", "haiku"],
+      "default": "sonnet"
+    },
+    "effort": {
+      "type": "string",
+      "title": "Reader effort",
+      "description": "How hard the reader thinks. medium is slower.",
+      "options": ["low", "medium"],
+      "default": "low"
+    },
+    "handoffs": {
+      "type": "boolean",
+      "title": "Check subagent tasks",
+      "description": "Compare each task Claude hands to a subagent with what you asked, and add what was left out.",
+      "default": true
+    },
+    "patience_seconds": {
+      "type": "number",
+      "title": "Longest wait",
+      "description": "Seconds to wait for the reader. After that your prompt, or a subagent's task, goes as it is.",
+      "default": 8,
+      "min": 1,
+      "max": 60
+    },
+    "headless": {
+      "type": "boolean",
+      "title": "Read headless prompts too",
+      "description": "Also read prompts sent by claude -p and the Agent SDK when nobody is watching the session.",
+      "default": false
+    }
+  }
+}

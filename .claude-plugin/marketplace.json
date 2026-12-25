@@ -1,0 +1,12 @@
+{
+  "name": "pitch-perfect-prompting",
+  "description": "The Pitch Perfect mod for Claude Code: close the gap between what you type and what Claude hears.",
+  "owner": { "name": "DaveGerson" },
+  "plugins": [
+    {
+      "name": "pitch-perfect",
+      "source": "./",
+      "description": "Reads what you type before Claude does and sends a short note of what you meant along with your own words."
+    }
+  ]
+}

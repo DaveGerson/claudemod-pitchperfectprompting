@@ -75,9 +75,9 @@ The same prompts were run with and without the mod on Haiku, Sonnet and Opus, wi
 
 | Prompt | Without the mod | With it |
 | :- | :- | :- |
-| "...feels like there should be one way to do it" | 12 of 27 runs | 0 of 27 |
+| "...feels like there should be one way to do it" | 13 of 27 runs | 0 of 27 |
 | "the admin check makes me a bit nervous..." | 24 of 27 | 0 of 27 |
-| "not sure the cache in there is really earning its keep..." | 0 of 27 | 0 of 27 |
+| "not sure the cache in there is really earning its keep..." | 1 of 27 | 0 of 27 |
 | "I wonder if we even need the retry wrapper anymore..." | 0 of 9 | 0 of 9 |
 
 The other six are real tasks: a clear one, a fault report, a mild request, several things at once, a change of mind and a limit buried in the middle. Every run passed both ways (54 of 54 each), so the mod did no harm there and no measurable good.
@@ -122,4 +122,4 @@ claude plugin test .
 evals/run.sh --model haiku
 ```
 
-The last one runs Claude on each case in `evals/` with and without the mod. It uses your account: one pass of the suite cost $0.24 with Haiku, $2.77 with Sonnet and $5.31 with Opus.
+The last one runs Claude on each case in `evals/` with and without the mod. It uses your account: one pass of the suite cost $0.25 with Haiku, $2.75 with Sonnet and $5.27 with Opus.

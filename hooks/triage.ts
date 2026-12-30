@@ -17,6 +17,10 @@ const wordsIn = (text: string): number => {
   return spaced + unspaced / 2
 }
 
+/** How much longer than usual a long text may take to read: 1 s per 100 words. */
+export const extraWaitMs = (text: string): number =>
+  Math.round(Math.max(0, wordsIn(text) - 300) * 10)
+
 /**
  * Whether a prompt is worth a model call at all. `hasHistory` tells a short
  * reply ("yes, the second one") from a short opening request ("fix the build").

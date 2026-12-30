@@ -64,7 +64,7 @@ In `/config`, for every session:
 | Reader model | `sonnet` | `haiku` is a little faster and costs far less, but adds more filler |
 | Reader effort | `low` | `medium` is slower |
 | Check subagent tasks | on | |
-| Longest wait | 8 seconds | After that, your prompt goes as typed |
+| Longest wait | 8 seconds | After that, your prompt goes as typed. Past 300 words, the reader gets a second more for every 100 |
 | Read headless prompts too | off | For `claude -p` and the Agent SDK |
 
 ## Does it help?
@@ -82,6 +82,8 @@ The same prompts were run with and without the mod on Haiku, Sonnet and Opus, wi
 
 The other six are real tasks: a clear one, a fault report, a mild request, several things at once, a change of mind and a limit buried in the middle. Every run passed both ways (54 of 54 each), so the mod did no harm there and no measurable good.
 
+Long dictated prompts showed no difference either. Seven of them, from about 230 to 1,300 words, were full of side ideas, buried limits and changes of mind. Claude got 163 of 165 runs fully right from the raw text alone, in small projects and fresh sessions. These prompts are not in `evals/`.
+
 Two cautions. The cases were written along with the mod, not by outside users, though the second and third were added after the reader's rules were final. And if you mean "please fix it" when you say something makes you nervous, the mod leans the other way: Claude will tell you what it thinks first.
 
 Notes on subagent tasks have only been checked by hand. In those runs Claude often passed the limits on by itself, and the mod then adds nothing.
@@ -96,6 +98,8 @@ With the default reader, over 158 readings of test prompts, at December 2026 API
 | Prompt with a note | 1.4 s | 2.1 s | $0.002 |
 | Subagent task, nothing added | 0.6 s | 0.7 s | $0.001 |
 | Subagent task with a note | 1.5 s | 2.6 s | $0.002 |
+
+Long prompts take longer: about 3 to 5 seconds at 300 words and 12 to 13 at 1,300.
 
 The highest was about one cent, for a reading that found nothing in the prompt cache. On a subscription, readings count toward your usage limits.
 

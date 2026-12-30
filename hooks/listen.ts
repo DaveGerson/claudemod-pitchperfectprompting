@@ -12,6 +12,7 @@ import {
   listenerPrompt,
 } from './reader'
 import type { Row } from './reader'
+import { extraWaitMs } from './triage'
 
 export type Settings = {
   mode: Mode
@@ -122,6 +123,7 @@ async function ask(
   schema: Record<string, unknown>,
 ): Promise<{ reply: string | undefined; ms: number }> {
   const from = await $.clock.now()
+  const timeoutMs = settings.timeoutMs + extraWaitMs(prompt)
   const result = await $.model
     .complete({
       model: settings.model,
@@ -129,8 +131,8 @@ async function ask(
       system: [{ text: system, cache: true }],
       prompt,
       schema,
-      maxTokens: 3000,
-      timeoutMs: settings.timeoutMs,
+      maxTokens: 6000,
+      timeoutMs,
     })
     // A model the organization blocks is refused, not answered.
     .catch(
@@ -159,12 +161,12 @@ async function ask(
   }
 
   // One the person stopped ends early and is not a late one.
-  if (result.reason === 'aborted' && ms >= settings.timeoutMs) {
+  if (result.reason === 'aborted' && ms >= timeoutMs) {
     timesLate += 1
 
     if (timesLate === 2) {
       $.ui.toast(
-        `The reader ran past ${settings.timeoutMs / 1000}s twice, so nothing was added. "Longest wait" in /config sets the limit.`,
+        'The reader ran out of time twice, so nothing was added. "Longest wait" in /config gives it more.',
       )
     }
   }

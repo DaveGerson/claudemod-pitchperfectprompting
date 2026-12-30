@@ -23,10 +23,21 @@ const SPECIFICS = [
   /(?<=^|\s)--?[a-z][\w-]*/g,
 ]
 const NUMBERS = /\d+(?:[.:,]\d+)*/g
-const NUMBER_WORDS =
-  'zero one two three four five six seven eight nine ten eleven twelve'.split(
-    ' ',
-  )
+const NUMBER_WORDS = new Map<string, number>([
+  ...'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'
+    .split(' ')
+    .map((word, value) => [word, value] as const),
+  ...'twenty thirty forty fifty sixty seventy eighty ninety'
+    .split(' ')
+    .map((word, at) => [word, (at + 2) * 10] as const),
+  ...'first second third fourth fifth sixth seventh eighth ninth tenth'
+    .split(' ')
+    .map((word, at) => [word, at + 1] as const),
+  ['couple', 2],
+  ['both', 2],
+  ['twice', 2],
+  ['dozen', 12],
+])
 
 /**
  * Actions that reach other people or are hard to undo, and leave to take them:
@@ -102,6 +113,38 @@ const numbersIn = (text: string): string[] =>
     one.replace(/,(?=\d{3}\b)/g, ''),
   )
 
+/** Every number said in words. A dictated "twenty-one" is a note's "21". */
+const spelledIn = (text: string): string[] => {
+  const found = new Set<number>()
+  let thousands = 0
+  let part = 0
+
+  for (const word of text.toLowerCase().split(/[^a-z]+/)) {
+    const value = NUMBER_WORDS.get(word)
+
+    if (value !== undefined) {
+      const isRound = part >= 20 && part % 10 === 0 && value < 10
+      const isJoined = isRound || (part > 0 && part % 100 === 0)
+
+      thousands = part > 0 && !isJoined ? 0 : thousands
+      part = isJoined ? part + value : value
+      found.add(value)
+    } else if (word === 'hundred') {
+      part = (part || 1) * 100
+    } else if (word === 'thousand') {
+      thousands = (part || 1) * 1000
+      part = 0
+    } else if (word !== 'and') {
+      thousands = 0
+      part = 0
+    }
+
+    found.add(thousands + part)
+  }
+
+  return [...found].filter(one => one > 0).map(String)
+}
+
 const isLetter = (one: string | undefined): boolean =>
   one !== undefined && /[\p{L}\p{N}]/u.test(one)
 
@@ -131,16 +174,24 @@ export const isQuoteOf = (quote: string, source: string): boolean => {
 /** Whether every file, command, address and number in `line` is in `source`. */
 export const namesOnlyKnown = (line: string, source: string): boolean => {
   const known = plain(source)
-  const spelled = NUMBER_WORDS.flatMap((word, value) =>
-    new RegExp(`\\b${word}\\b`).test(known) ? [String(value)] : [],
-  )
-  const numbers = new Set([...numbersIn(source), ...spelled])
+  const thousands = known.match(/\d+(?= ?(?:k|thousand)\b)/g) ?? []
+  const numbers = new Set([
+    ...numbersIn(source),
+    ...spelledIn(source),
+    ...thousands.map(one => `${one}000`),
+  ])
+  // "Nine thirty" is 9:30, and "at nine" is 9:00.
+  const isKnownTime = (one: string): boolean =>
+    one.includes(':') &&
+    one
+      .split(':')
+      .every(half => Number(half) === 0 || numbers.has(String(Number(half))))
 
   return (
     SPECIFICS.flatMap(pattern => line.match(pattern) ?? [])
       .map(found => plain(found.replaceAll('`', '')).replace(/[.,;:]+$/, ''))
       .every(one => known.includes(one)) &&
-    numbersIn(line).every(one => numbers.has(one))
+    numbersIn(line).every(one => numbers.has(one) || isKnownTime(one))
   )
 }
 

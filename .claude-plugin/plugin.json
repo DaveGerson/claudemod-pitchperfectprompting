@@ -38,7 +38,7 @@
     "patience_seconds": {
       "type": "number",
       "title": "Longest wait",
-      "description": "Seconds to wait for the reader. After that your prompt, or a subagent's task, goes as it is.",
+      "description": "Seconds to wait for the reader. After that your prompt, or a subagent's task, goes as it is. Past 300 words, it gets a second more for every 100.",
       "default": 8,
       "min": 1,
       "max": 60

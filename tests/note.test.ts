@@ -7,7 +7,7 @@ import {
   waivesAsking,
 } from '../hooks/ground'
 import { handoffNoteFor, noteFor } from '../hooks/note'
-import { isRaw, isWorthReading } from '../hooks/triage'
+import { extraWaitMs, isRaw, isWorthReading } from '../hooks/triage'
 
 const MESSAGE =
   "the csv export has wrong dates, sort that out, and don't change the column order because finance has a macro"
@@ -262,6 +262,31 @@ describe('names, numbers and quotes', () => {
     expect(namesOnlyKnown('It holds 1,000 rows.', 'up to 1000')).toBe(true)
   })
 
+  test('numbers said in words are known as digits', () => {
+    for (const [line, theirs] of [
+      ['Invoices are due in 21 days.', "let's say twenty-one for everybody"],
+      ['Invoices are due in 21 days.', 'make it twenty one'],
+      ['Up to 60 days ahead.', "so let's make it sixty"],
+      ['About 340 orders.', 'we have three hundred and forty orders'],
+      ['It holds 12,000 rows.', 'twelve thousand rows'],
+      ['It holds 10,000 rows.', 'like 10k rows'],
+      ['Last seating moves to 9:30.', 'move it to nine thirty'],
+      ['Last seating stays at 9:00.', 'leave it at nine'],
+      ['It goes out on the 1st.', 'on the first of the month'],
+    ] as const) {
+      expect(namesOnlyKnown(line, theirs)).toBe(true)
+    }
+
+    for (const [line, theirs] of [
+      ['Invoices are due in 14 days.', "let's say twenty-one"],
+      ['Up to 90 days ahead.', "so let's make it sixty"],
+      ['Last seating moves to 9:45.', 'move it to nine thirty'],
+      ['It holds 400 rows.', 'four rows'],
+    ] as const) {
+      expect(namesOnlyKnown(line, theirs)).toBe(false)
+    }
+  })
+
   test('ordinary phrases are not mistaken for names', () => {
     for (const line of [
       'Read and/or write, e.g. to make sure it is off by one.',
@@ -334,6 +359,11 @@ describe('which prompts are read', () => {
   test('words are counted in scripts without spaces too', () => {
     expect(read('エクスポートの日付がおかしいので直してください', true)).toBe(true)
     expect(read('はい', true)).toBe(false)
+  })
+
+  test('a long dictation gets longer to be read', () => {
+    expect(extraWaitMs('word '.repeat(300))).toBe(0)
+    expect(extraWaitMs('word '.repeat(1300))).toBe(10_000)
   })
 
   test('raw: is taken off only where it leaves a prompt', () => {
